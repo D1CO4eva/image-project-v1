@@ -218,6 +218,7 @@ def process_image(
     height: int = Form(0),
     brightness: float = Form(1.0),
     contrast: float = Form(1.0),
+    saturation: float = Form(1.0),
     grayscale: bool = Form(False),
     crop_x: int = Form(0),
     crop_y: int = Form(0),
@@ -316,12 +317,14 @@ def process_image(
             raise HTTPException(400, "Rotation must be 0, 90, 180, or 270 degrees.")
         if rotation:
             image = image.rotate(-rotation, expand=True)
-        if not (0.25 <= brightness <= 2.0 and 0.25 <= contrast <= 2.0):
-            raise HTTPException(400, "Brightness and contrast must be between 0.25 and 2.")
+        if not (0.25 <= brightness <= 2.0 and 0.25 <= contrast <= 2.0 and 0.0 <= saturation <= 2.0):
+            raise HTTPException(400, "Brightness and contrast must be between 0.25 and 2, and saturation between 0 and 2.")
         if brightness != 1:
             image = ImageEnhance.Brightness(image).enhance(brightness)
         if contrast != 1:
             image = ImageEnhance.Contrast(image).enhance(contrast)
+        if saturation != 1:
+            image = ImageEnhance.Color(image).enhance(saturation)
         if grayscale:
             image = ImageOps.grayscale(image)
         if width or height:
