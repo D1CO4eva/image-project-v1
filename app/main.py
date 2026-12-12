@@ -19,7 +19,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
-from PIL import Image, ImageEnhance, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps, UnidentifiedImageError
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -212,6 +212,7 @@ def process_image(
     scale: int = Form(4),
     rows: int = Form(2),
     columns: int = Form(2),
+    tile_overlap: int = Form(0),
     rotation: int = Form(0),
     width: int = Form(0),
     height: int = Form(0),
@@ -262,7 +263,13 @@ def process_image(
     if operation == "split":
         if not (1 <= rows <= 12 and 1 <= columns <= 12 and rows * columns <= 64):
             raise HTTPException(400, "Choose a grid of at most 64 tiles.")
+        if not 0 <= tile_overlap <= 512:
+            raise HTTPException(400, "Tile overlap must be between 0 and 512 pixels.")
+        if tile_overlap * 2 >= min(image.width / columns, image.height / rows):
+            raise HTTPException(400, "Overlap must be less than half the width and height of each tile.")
         archive = io.BytesIO()
+        manifest = ["tile,row,column,x,y,width,height"]
+        tile_previews: list[tuple[str, Image.Image]] = []
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
             for row in range(rows):
                 top = round(row * image.height / rows)
@@ -270,8 +277,32 @@ def process_image(
                 for col in range(columns):
                     left = round(col * image.width / columns)
                     right = round((col + 1) * image.width / columns)
-                    tile = image.crop((left, top, right, bottom))
-                    bundle.writestr(f"{stem}_r{row + 1:02}_c{col + 1:02}.png", _encoded(tile))
+                    x0, y0 = max(0, left - tile_overlap), max(0, top - tile_overlap)
+                    x1, y1 = min(image.width, right + tile_overlap), min(image.height, bottom + tile_overlap)
+                    filename = f"{stem}_r{row + 1:02}_c{col + 1:02}.png"
+                    tile = image.crop((x0, y0, x1, y1))
+                    bundle.writestr(filename, _encoded(tile))
+                    manifest.append(f"{filename},{row + 1},{col + 1},{x0},{y0},{tile.width},{tile.height}")
+                    thumbnail = tile.copy()
+                    thumbnail.thumbnail((150, 110), Image.Resampling.LANCZOS)
+                    tile_previews.append((f"R{row + 1} · C{col + 1}", thumbnail.convert("RGB")))
+            bundle.writestr(f"{stem}_tile_manifest.csv", "\n".join(manifest) + "\n")
+            bundle.writestr(
+                f"{stem}_README.txt",
+                f"Tile layout: {rows} rows x {columns} columns\n"
+                f"Source: {image.width} x {image.height} px\n"
+                f"Overlap: {tile_overlap} px on each internal edge\n"
+                "Tiles are numbered from the top-left, row by row. Use the CSV manifest for source coordinates.\n",
+            )
+            cell_width, cell_height = 170, 142
+            contact_sheet = Image.new("RGB", (columns * cell_width, rows * cell_height), "#eef1f5")
+            draw = ImageDraw.Draw(contact_sheet)
+            for index, (label, thumbnail) in enumerate(tile_previews):
+                col, row = index % columns, index // columns
+                x, y = col * cell_width, row * cell_height
+                contact_sheet.paste(thumbnail, (x + (cell_width - thumbnail.width) // 2, y + 4))
+                draw.text((x + 8, y + 119), label, fill="#26334b")
+            bundle.writestr(f"{stem}_tile_map.png", _encoded(contact_sheet))
         return _attachment(archive.getvalue(), f"{stem}_tiles.zip", "application/zip")
 
     if operation == "edit":
