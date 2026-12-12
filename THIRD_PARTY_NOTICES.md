@@ -8,12 +8,13 @@ EtchLab uses the Real-ESRGAN ncnn Vulkan executable and model files. The upstrea
 - Linux release: https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0
 - License: https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE
 
-## U²-Net-P / rembg
+## U²-Net and SAM / rembg
 
-Background removal uses the `rembg` Python package and the U²-Net-P model (`u2netp`) distributed by rembg. The rembg source code is MIT-licensed. The U²-Net project and U²-Net-P weights are identified by the upstream project as Apache-2.0.
+Automatic background removal uses the `rembg` Python package and the full U²-Net model (`u2net`) distributed by rembg. Guided Magic Select uses the SAM ViT-B model weights distributed by rembg. The rembg source code is MIT-licensed; U²-Net and Segment Anything Model weights are released under Apache-2.0.
 
 - rembg: https://github.com/danielgatis/rembg
 - U²-Net: https://github.com/xuebinqin/U-2-Net
+- Segment Anything: https://github.com/facebookresearch/segment-anything
 - Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 - MIT License: https://opensource.org/license/mit
 

@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/cutout.css">
 </head>
 <body>
   <header class="topbar">
@@ -45,6 +46,7 @@
           <img id="preview" alt="Selected image preview" hidden>
           <canvas id="edit-preview" aria-label="Live image edit preview" hidden></canvas>
           <canvas id="laser-preview" aria-label="Prepared one-bit laser image preview" hidden></canvas>
+          <canvas id="magic-canvas" aria-label="Magic Select point editor" hidden></canvas>
           <span class="image-meta" id="image-meta" hidden></span>
           <button class="view-toggle" id="view-toggle" type="button" hidden>VIEW ORIGINAL</button>
         </label>

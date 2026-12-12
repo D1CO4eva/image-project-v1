@@ -33,6 +33,11 @@ ALLOWED_MODELS = {"realesrgan-x4plus", "realesrgan-x4plus-anime", "realesr-anime
 app = FastAPI(title="EtchLab", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 _rembg_session = None
+_sam_session = None
+_magic_limit_lock = Lock()
+_magic_requests: deque[float] = deque()
+MAGIC_REQUESTS_PER_HOUR = 12
+MAGIC_REQUEST_WINDOW_SECONDS = 3600
 _rembg_lock = Lock()
 _ai_limit_lock = Lock()
 _ai_requests: deque[float] = deque()
@@ -157,6 +162,16 @@ def _check_ai_rate_limit() -> None:
         _ai_requests.append(now)
 
 
+def _check_magic_rate_limit() -> None:
+    now = monotonic()
+    with _magic_limit_lock:
+        while _magic_requests and now - _magic_requests[0] >= MAGIC_REQUEST_WINDOW_SECONDS:
+            _magic_requests.popleft()
+        if len(_magic_requests) >= MAGIC_REQUESTS_PER_HOUR:
+            raise HTTPException(429, "Magic Select is limited to 12 requests per hour per running instance.")
+        _magic_requests.append(now)
+
+
 @app.post("/api/ai-edit")
 def ai_edit(file: UploadFile = File(...), instruction: str = Form(...)) -> Response:
     # Keep the public API-key-backed endpoint bounded. The limit is per instance;
@@ -231,7 +246,10 @@ def process_image(
     laser_contrast: float = Form(1.0),
     laser_gamma: float = Form(1.0),
     laser_transparent: str = Form("white"),
+    alpha_matting: bool = Form(False),
+    sam_prompt_json: str = Form("[]"),
 ) -> Response:
+    global _rembg_session, _sam_session
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "The upload limit is 24 MB.")
@@ -253,15 +271,60 @@ def process_image(
             )
         return _attachment(_upscale(image, model, scale), f"{stem}_{scale}x.png")
 
-    if operation == "remove-background":
-        global _rembg_session
+    if operation in {"remove-background", "magic-select"}:
         try:
             from rembg import new_session, remove
+
+            remove_kwargs = {}
+            if operation == "magic-select":
+                try:
+                    prompts = json.loads(sam_prompt_json)
+                except (TypeError, json.JSONDecodeError) as exc:
+                    raise HTTPException(400, "The Magic Select points are invalid.") from exc
+                if not isinstance(prompts, list) or not 1 <= len(prompts) <= 32:
+                    raise HTTPException(400, "Add between 1 and 32 Magic Select points.")
+                for prompt in prompts:
+                    if (not isinstance(prompt, dict) or prompt.get("type") != "point"
+                            or not isinstance(prompt.get("label"), int) or isinstance(prompt.get("label"), bool)
+                            or prompt.get("label") not in (0, 1)
+                            or not isinstance(prompt.get("data"), list) or len(prompt["data"]) != 2
+                            or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                                   for value in prompt["data"])):
+                        raise HTTPException(400, "The Magic Select points are invalid.")
+                    x, y = prompt["data"]
+                    if not (0 <= x < image.width and 0 <= y < image.height):
+                        raise HTTPException(400, "A Magic Select point is outside the image.")
+                if not any(point["label"] == 1 for point in prompts):
+                    raise HTTPException(400, "Add at least one Keep point on a subject.")
+                _check_magic_rate_limit()
+                remove_kwargs = {"sam_prompt": prompts}
+
             with _rembg_lock:
-                if _rembg_session is None:
-                    _rembg_session = new_session("u2netp")
-                cutout = remove(data, session=_rembg_session, force_return_bytes=True)
-            return _attachment(cutout, f"{stem}_cutout.png")
+                if operation == "magic-select":
+                    if _sam_session is None:
+                        _sam_session = new_session("sam", sam_model="sam_vit_b_01ec64", sam_quant=True)
+                    session = _sam_session
+                    suffix = "_magic_cutout.png"
+                else:
+                    if _rembg_session is None:
+                        _rembg_session = new_session("u2net")
+                    session = _rembg_session
+                    suffix = "_cutout.png"
+                cutout = remove(
+                    data,
+                    session=session,
+                    alpha_matting=alpha_matting,
+                    alpha_matting_foreground_threshold=240,
+                    alpha_matting_background_threshold=10,
+                    alpha_matting_erode_size=10,
+                    decontaminate=True,
+                    post_process_mask=False,
+                    force_return_bytes=True,
+                    **remove_kwargs,
+                )
+            return _attachment(cutout, f"{stem}{suffix}")
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(503, "Background removal could not run. Please retry in a moment.") from exc
 
