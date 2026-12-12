@@ -9,7 +9,7 @@ EtchLab is a browser-based image workbench for preparing artwork for laser workf
 - **Tile:** Even grid splitting with individually numbered PNGs in a ZIP archive.
 - **Edit:** Live local preview with centered crop ratios, fine pixel crop controls, rotation, resizing, brightness, contrast, saturation, and monochrome. Built-in looks, undo/redo, reset, and original comparison keep changes reversible until PNG export.
 - **AI edit:** DeepSeek analyzes a reduced image preview and a natural-language request, then the app applies validated brightness, contrast, color, sharpness, and grayscale adjustments to the full-size source. DeepSeek receives the preview and request. It returns an edit plan, not image pixels; object removal and higher-resolution generation are not supported by this feature. AI requests are limited to five per hour per running instance (up to ten per hour across the service's two-instance cap).
-- **Laser prep:** Fixed threshold or Floyd–Steinberg dithering with optional inversion.
+- **Laser prep:** Live source/prepared comparison with brightness, contrast, gamma, transparency-background, threshold, Floyd–Steinberg, and inversion controls. Exports a 1-bit PNG at the original pixel dimensions plus a settings summary; laser power, speed, and material settings remain in the user's laser software.
 
 The app accepts PNG, JPEG, WebP, BMP, and TIFF files up to 24 MB and 12 megapixels. AI upscaling is limited to 48 megapixels of output; the browser selects the largest scale that fits that limit for each uploaded image. Threshold, dither, and background-removal output should be previewed in the user's laser software before production.
 
