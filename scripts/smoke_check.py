@@ -42,28 +42,29 @@ def process(image_data: bytes, **fields: str) -> requests.Response:
 
 try:
     wait_until_ready()
-    assert "EtchLab" in requests.get(BASE_URL, timeout=5).text
+    assert "Image Processor" in requests.get(BASE_URL, timeout=5).text
 
     source = Image.new("RGB", (32, 32), (128, 128, 128))
     source_bytes = io.BytesIO()
     source.save(source_bytes, format="PNG")
     payload = source_bytes.getvalue()
 
-    upscaled = process(payload, operation="upscale", model="realesrgan-x4plus", scale="2")
+    upscaled = process(payload, operation="upscale", model="realesrgan-x4plus", scale="4")
     upscaled.raise_for_status()
-    assert Image.open(io.BytesIO(upscaled.content)).size == (64, 64)
+    assert Image.open(io.BytesIO(upscaled.content)).size == (128, 128)
     print("Real-ESRGAN upscaling passed")
 
     from_background_remover = process(payload, operation="remove-background")
     from_background_remover.raise_for_status()
     assert Image.open(io.BytesIO(from_background_remover.content)).mode == "RGBA"
-    print("U²-Net-P background removal passed")
+    print("U²-Net background removal passed")
 
     tiles = process(payload, operation="split", rows="2", columns="2")
     tiles.raise_for_status()
     with zipfile.ZipFile(io.BytesIO(tiles.content)) as archive:
-        assert len(archive.namelist()) == 4
-        assert all(Image.open(io.BytesIO(archive.read(name))).size == (16, 16) for name in archive.namelist())
+        tile_names = [name for name in archive.namelist() if name.endswith(".png") and not name.endswith("_tile_map.png")]
+        assert len(tile_names) == 4
+        assert all(Image.open(io.BytesIO(archive.read(name))).size == (16, 16) for name in tile_names)
     print("Image tiling passed")
 
     edited = process(payload, operation="edit", rotation="90", width="64", grayscale="true")

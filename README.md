@@ -4,7 +4,7 @@ EtchLab is a browser-based image workbench for preparing artwork for laser workf
 
 ## Tools
 
-- **Upscale:** Real-ESRGAN general, anime, and animation models at 2×, 3×, or 4×.
+- **Upscale:** Real-ESRGAN Fast General (x4v3), General (x4plus), Anime (Anime6B), and Animation (animevideov3) models at 2×, 3×, or 4×.
 - **Cut out:** Full U²-Net foreground extraction with color decontamination and optional alpha matting for hair and soft edges. Guided Magic Select uses SAM point prompts: add Keep points to multiple subjects and Exclude points to correct the selection. Magic Select allows up to 32 points and 12 requests per hour per running instance; its model downloads on first use.
 - **Tile:** Even grid splitting with individually numbered PNGs in a ZIP archive.
 - **Edit:** Live local preview with centered crop ratios, fine pixel crop controls, rotation, resizing, brightness, contrast, saturation, and monochrome. Built-in looks, undo/redo, reset, and original comparison keep changes reversible until PNG export.
@@ -15,7 +15,7 @@ The app accepts PNG, JPEG, WebP, BMP, and TIFF files up to 24 MB and 12 megapixe
 
 ## Run locally with Docker
 
-The container uses the Linux Real-ESRGAN ncnn Vulkan build and Mesa's software Vulkan driver. This allows the bundled model workflow to run on Cloud Run's CPU instances; processing speed depends on image dimensions and available CPU.
+The container uses the Linux Real-ESRGAN ncnn Vulkan build and Mesa's software Vulkan driver. This is for local development and build checks. Fast General requires the CUDA runtime.
 
 ```sh
 docker build -t etchlab .
@@ -28,18 +28,16 @@ The original Windows command-line wrapper remains available in `upscale.py`; see
 
 ## Google Cloud deployment
 
-Cloud Build uses `cloudbuild.yaml` to build a Linux container, run an HTTP smoke check across the deterministic image operations, push the commit-tagged image to Artifact Registry, and deploy the Cloud Run service. The intended trigger watches pushes to `main`, so merging a pull request to `main` publishes that revision. The `deepseek-api-key` Secret Manager secret is attached to Cloud Run at deployment; the runtime service account needs Secret Manager Secret Accessor permission.
+The existing service runs in two regions. The us-east1 workbench starts the us-east4 L4 service by requesting its health endpoint when the page opens. The browser submits upscale requests directly to us-east4. Older clients should follow HTTP 307 redirects for upscale POSTs on us-east1. The other tools continue to use their local endpoints.
 
-Defaults in the build config:
+Both services can scale to zero and have a two-instance cap. A cold GPU instance loads all four models, checks their output and warms CUDA before accepting a request. If the page has been idle, startup can add to the first request. A GPU error fails the job instead of running it on the CPU. Keep the us-east4 service configured with an L4, 8 vCPUs and 16 GiB RAM.
 
-- Project: `image-project-v1`
-- Region: `us-east1`
-- Artifact Registry repository: `image-project-v1`
-- Cloud Run service: `image-project-v1`
-- Cloud Run: 8 vCPU, 16 GiB memory, concurrency 1, 0–2 instances, 600 second request timeout
+Cloud Build uses `cloudbuild.yaml` to smoke-check the CPU image, add the CUDA runtime and checkpoints, and update the existing us-east4 service before us-east1. The regional updater preserves runtime identities, secrets, scaling and GPU allocation. It configures two concurrent requests on each GPU instance and one on each CPU instance. For manual releases use `scripts/deploy_cloud_run_region.py --stage` with the project, service, region and image. Verify the tagged GPU revision before using `--promote` with the same image. Promote us-east4 first.
 
-The service is configured for unauthenticated access with a two-instance cap. The DeepSeek API key is kept in Secret Manager and is never sent to the browser. Uploaded images are processed in temporary memory or disk and are not saved after a request. Cloud Run logs service events and errors; don't log image contents or user files. Public access means anyone with the URL can submit images; the AI endpoint has a per-instance request cap.
+### Measuring 4× generation
 
-Before the first deployment, create the Artifact Registry repository and runtime service account, grant the Cloud Build deploy identity Artifact Registry Writer and Cloud Run Admin, allow it to act as the runtime service account, connect GitHub to Cloud Build, and create a push-to-`main` trigger using `cloudbuild.yaml`. Cloud Build, Cloud Run, and Artifact Registry APIs must be enabled.
+In the integrated browser, upload a small JPEG and run all four models at 4×. The status measures the time from clicking Run until the PNG has been received. Verify the preview dimensions are four times the source in each direction. Repeat on both public URLs and record cold page load separately. Treat any error or result at or above 10 seconds as a miss.
+
+Cloud Logging entries with `jsonPayload.event="upscale_timing"` contain the selected model, image dimensions, output size, cache hit, inference, PNG encoding and handler time. Compare these with request latency and the browser time to locate startup, queueing or transfer delays. Avoid logging source files and names.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream software and model attributions.
