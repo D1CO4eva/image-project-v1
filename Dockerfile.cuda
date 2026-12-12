@@ -1,0 +1,9 @@
+# Extend the CPU image built from this same revision.
+ARG RUNTIME
+FROM ${RUNTIME}
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 --extra-index-url https://pypi.org/simple "torch==2.7.1+cu128"
+RUN set -eu; releases=https://github.com/xinntao/Real-ESRGAN/releases/download; \
+    for checkpoint in v0.1.0/RealESRGAN_x4plus.pth v0.2.5.0/realesr-general-x4v3.pth v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth v0.2.5.0/realesr-animevideov3.pth; do \
+      curl --retry 3 -fsSL "$releases/$checkpoint" -o "/app/models/${checkpoint#*/}"; \
+    done
+RUN python -c "import torch; print(torch.__version__, torch.version.cuda)"
