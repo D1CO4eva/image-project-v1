@@ -98,13 +98,13 @@ def _deepseek_plan(image: Image.Image, instruction: str) -> dict:
     preview_payload = _encoded(preview.convert("RGB"), "JPEG", 82)
     image_url = "data:image/jpeg;base64," + base64.b64encode(preview_payload).decode("ascii")
     prompt = (
-        "You are an image-editing assistant for laser artwork. Analyze the supplied image and the user's request. "
+        "You are a careful global-tone assistant for an image workspace. Inspect the supplied image and the user's request. "
         "Return only a JSON object with keys summary, brightness, contrast, saturation, sharpness, grayscale. "
         "summary is a short plain-language description. The four numeric values are multipliers in [0.75,1.25]; "
-        "use 1.0 for unchanged. grayscale is boolean. Choose conservative global tonal adjustments that best "
-        "serve the requested result. Do not claim to crop, remove objects/backgrounds, replace content, draw, "
-        "or upscale; those operations are unavailable here. If the request cannot be achieved with these controls, "
-        "explain that in summary and return neutral values. User request: " + instruction
+        "use 1.0 for unchanged and change only controls that clearly help. grayscale is boolean. Choose subtle, image-aware global adjustments that preserve natural colors, skin tones, highlights, and shadow detail. "
+        "Do not claim local/selective edits, object or background removal, content generation, cropping, or upscaling; "
+        "those operations are unavailable. If the requested change cannot be represented by these controls, "
+        "return neutral values and say briefly in summary what this tool can do instead. Describe the actual adjustment, not a guaranteed visual outcome. User request: " + instruction
     )
     body = json.dumps({
         "model": "deepseek-flash",
