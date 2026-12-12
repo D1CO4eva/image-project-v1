@@ -46,6 +46,19 @@ steps:
       - --service-account=${_RUNTIME_SERVICE_ACCOUNT}@$PROJECT_ID.iam.gserviceaccount.com
       - --set-secrets=DEEPSEEK_API_KEY=deepseek-api-key:latest
       - --allow-unauthenticated
+  - id: deploy-cloud-run-us-east4
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: python
+    args:
+      - scripts/deploy_cloud_run_region.py
+      - --project
+      - $PROJECT_ID
+      - --region
+      - us-east4
+      - --service
+      - ${_SERVICE}
+      - --image
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_SERVICE}:$COMMIT_SHA
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_SERVICE}:$COMMIT_SHA
 options:

@@ -33,13 +33,15 @@ Cloud Build uses `cloudbuild.yaml` to build a Linux container, run an HTTP smoke
 Defaults in the build config:
 
 - Project: `image-project-v1`
-- Region: `us-east1`
+- Cloud Run regions: `us-east1` and `us-east4`
+- Artifact Registry region: `us-east1` (one commit-tagged image is deployed to both regions)
 - Artifact Registry repository: `image-project-v1`
 - Cloud Run service: `image-project-v1`
-- Cloud Run: 8 vCPU, 16 GiB memory, concurrency 1, 0–2 instances, 600 second request timeout
+- Cloud Run in `us-east1`: 8 vCPU, 16 GiB memory, concurrency 1, 0–2 instances, 600 second request timeout
+- Cloud Run in `us-east4`: same image and model files, with the regional NVIDIA L4 configuration retained
 
 The service is configured for unauthenticated access with a two-instance cap. The DeepSeek API key is kept in Secret Manager and is never sent to the browser. Uploaded images are processed in temporary memory or disk and are not saved after a request. Cloud Run logs service events and errors; don't log image contents or user files. Public access means anyone with the URL can submit images; the AI endpoint has a per-instance request cap.
 
-Before the first deployment, create the Artifact Registry repository and runtime service account, grant the Cloud Build deploy identity Artifact Registry Writer and Cloud Run Admin, allow it to act as the runtime service account, connect GitHub to Cloud Build, and create a push-to-`main` trigger using `cloudbuild.yaml`. Cloud Build, Cloud Run, and Artifact Registry APIs must be enabled.
+Before the first deployment, create the Artifact Registry repository and runtime service account, grant the Cloud Build deploy identity Artifact Registry Writer and Cloud Run Admin in both regions, allow it to act as the runtime service account, connect GitHub to Cloud Build, and create a push-to-`main` trigger using `cloudbuild.yaml`. Cloud Build, Cloud Run, and Artifact Registry APIs must be enabled. Each build creates and smoke-checks one image, then deploys that image to both regional services. The East 4 deployment uses the Cloud Run API v2 helper so it can preserve that service's GPU-specific settings.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream software and model attributions.
