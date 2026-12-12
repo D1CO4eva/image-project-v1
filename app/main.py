@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import os
 import re
 import subprocess
@@ -11,13 +12,15 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
 from time import monotonic
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse, FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps, UnidentifiedImageError
 
@@ -28,9 +31,42 @@ MODEL_DIR = Path(os.getenv("REALESRGAN_MODELS", str(ROOT / "models")))
 MAX_UPLOAD_BYTES = 24 * 1024 * 1024
 MAX_PIXELS = 12_000_000
 MAX_UPSCALE_OUTPUT_PIXELS = 48_000_000
-ALLOWED_MODELS = {"realesrgan-x4plus", "realesrgan-x4plus-anime", "realesr-animevideov3"}
+GPU_MODELS = {
+    "realesr-general-x4v3": ("fast", "realesr-general-x4v3.pth"),
+    "realesrgan-x4plus": ("high-detail", "RealESRGAN_x4plus.pth"),
+    "realesrgan-x4plus-anime": ("anime", "RealESRGAN_x4plus_anime_6B.pth"),
+    "realesr-animevideov3": ("animation", "realesr-animevideov3.pth"),
+}
+USE_GPU = os.getenv("UPSCALE_GPU") == "1"
+GPU_ORIGIN = "https://image-project-v1-i2cd7plpoq-uk.a.run.app"
+FORWARD_UPSCALE = os.getenv("UPSCALE_FORWARD") == "1"
+DEFAULT_MODEL = "realesr-general-x4v3" if USE_GPU or FORWARD_UPSCALE else "realesrgan-x4plus"
 
-app = FastAPI(title="EtchLab", docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if USE_GPU:
+        from app.torch_upscale import warm_up
+
+        warm_up(GPU_MODELS, MODEL_DIR)
+    elif os.getenv("K_SERVICE") and not FORWARD_UPSCALE:
+        raise RuntimeError("Cloud Run requires a GPU or an explicit GPU destination.")
+    yield
+
+
+app = FastAPI(title="EtchLab", docs_url=None, redoc_url=None, lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://image-project-v1-i2cd7plpoq-ue.a.run.app",
+        "https://image-project-v1-749938871572.us-east1.run.app",
+        "https://www.asptemple.org",
+        "https://asptemple.org",
+    ],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+    expose_headers=["Content-Disposition", "Server-Timing"],
+)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 _rembg_session = None
 _sam_session = None
@@ -48,7 +84,11 @@ AI_REQUEST_WINDOW_SECONDS = 3600
 
 @app.get("/", response_class=HTMLResponse)
 def home() -> str:
-    return (STATIC / "index.html").read_text(encoding="utf-8")
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    origin = GPU_ORIGIN if FORWARD_UPSCALE and not USE_GPU else ""
+    return html.replace("GPU_ORIGIN_PLACEHOLDER", origin).replace(
+        "FAST_GENERAL_PLACEHOLDER", "yes" if USE_GPU or FORWARD_UPSCALE else "no"
+    )
 
 
 def _image(data: bytes) -> Image.Image:
@@ -196,7 +236,7 @@ def ai_edit(file: UploadFile = File(...), instruction: str = Form(...)) -> Respo
     return response
 
 
-def _upscale(image: Image.Image, model: str, scale: int) -> bytes:
+def _local_upscale(image: Image.Image, model: str, scale: int) -> bytes:
     if not UPSCALE_BIN.is_file() or not MODEL_DIR.is_dir():
         raise HTTPException(503, "The upscaling engine is not available in this deployment.")
     with tempfile.TemporaryDirectory(prefix="etchlab-") as folder:
@@ -223,7 +263,7 @@ def _upscale(image: Image.Image, model: str, scale: int) -> bytes:
 def process_image(
     file: UploadFile = File(...),
     operation: str = Form(...),
-    model: str = Form("realesrgan-x4plus"),
+    model: str = Form(DEFAULT_MODEL),
     scale: int = Form(4),
     rows: int = Form(2),
     columns: int = Form(2),
@@ -250,6 +290,10 @@ def process_image(
     sam_prompt_json: str = Form("[]"),
 ) -> Response:
     global _rembg_session, _sam_session
+    started = monotonic()
+    if operation == "upscale" and FORWARD_UPSCALE and not USE_GPU:
+        # Old browser bundles and API clients keep their multipart POST on redirect.
+        return RedirectResponse(f"{GPU_ORIGIN}/api/process", status_code=307)
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "The upload limit is 24 MB.")
@@ -259,7 +303,7 @@ def process_image(
     stem = Path(file.filename or "image").stem[:80]
 
     if operation == "upscale":
-        if model not in ALLOWED_MODELS or scale not in (2, 3, 4):
+        if model not in GPU_MODELS or scale not in (2, 3, 4):
             raise HTTPException(400, "Choose a supported model and scale.")
         output_pixels = image.width * image.height * scale * scale
         if output_pixels > MAX_UPSCALE_OUTPUT_PIXELS:
@@ -269,7 +313,32 @@ def process_image(
                 f"At {scale}× this image would exceed the 48 megapixel output limit. "
                 f"Choose {max_scale}× or lower, or use a smaller image.",
             )
-        return _attachment(_upscale(image, model, scale), f"{stem}_{scale}x.png")
+        if not USE_GPU:
+            if model == "realesr-general-x4v3":
+                raise HTTPException(503, "Fast general requires a CUDA deployment.")
+            return _attachment(_local_upscale(image, model, scale), f"{stem}_{scale}x.png")
+
+        from app.torch_upscale import upscale
+
+        kind, weights = GPU_MODELS[model]
+        timings = {}
+        try:
+            payload = upscale(image, scale, MODEL_DIR / weights, kind=kind, timings=timings)
+        except Exception as exc:
+            logging.exception("CUDA upscale failed for %s", kind)
+            raise HTTPException(503, "Upscaling failed. Please retry.") from exc
+        duration = round((monotonic() - started) * 1000, 2)
+        print(json.dumps({
+            "event": "upscale_timing", "engine": "cuda", "model": model, "scale": scale,
+            "width": image.width, "height": image.height, "output_bytes": len(payload),
+            "handler_total_ms": duration, **timings,
+        }), flush=True)
+        response = _attachment(payload, f"{stem}_{scale}x.png")
+        response.headers["Server-Timing"] = (
+            f"handler;dur={duration}, inference;dur={timings['inference_and_copy_ms']}, "
+            f"png;dur={timings['encode_ms']}"
+        )
+        return response
 
     if operation in {"remove-background", "magic-select"}:
         try:

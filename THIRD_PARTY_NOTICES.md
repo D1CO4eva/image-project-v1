@@ -21,3 +21,7 @@ Automatic background removal uses the `rembg` Python package and the full U²-Ne
 ## Python packages
 
 FastAPI, Uvicorn, Pillow, python-multipart, ONNX Runtime, and rembg retain their respective upstream licenses and notices. Their packages are pinned in `requirements.txt`.
+
+## CUDA upscaling
+
+The GPU runtime uses PyTorch 2.7.1 with CUDA 12.8 and the official Real-ESRGAN checkpoints for x4plus, Anime6B, general x4v3 and animevideov3. Network definitions follow the [upstream inference configuration](https://github.com/xinntao/Real-ESRGAN/blob/master/inference_realesrgan.py). See [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE), [BasicSR](https://github.com/XPixelGroup/BasicSR/blob/master/LICENSE) and [PyTorch](https://github.com/pytorch/pytorch/blob/main/LICENSE) for their respective notices.
