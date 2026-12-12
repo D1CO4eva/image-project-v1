@@ -31,9 +31,9 @@ COPY models ./models
 COPY THIRD_PARTY_NOTICES.md ./THIRD_PARTY_NOTICES.md
 COPY README.md ./README.md
 
-# Include the small, Apache-2.0 U2-Net-P model in the image so first use does
-# not depend on a runtime model download.
-RUN python -c "from rembg import new_session; new_session('u2netp')"
+# Include the full Apache-2.0 U2-Net model so automatic cutout does not
+# depend on a runtime model download.
+RUN python -c "from rembg import new_session; new_session('u2net')"
 
 EXPOSE 8080
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1"]

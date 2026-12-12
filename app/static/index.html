@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/cutout.css">
 </head>
 <body>
   <header class="topbar">
@@ -41,6 +42,7 @@
             <span class="drop-sub">or <u>browse files</u> · PNG, JPG, WebP, TIFF · up to 24 MB and 12 megapixels</span>
           </div>
           <img id="preview" alt="Selected image preview" hidden>
+          <canvas id="magic-canvas" aria-label="Magic Select point editor" hidden></canvas>
           <span class="image-meta" id="image-meta" hidden></span>
           <button class="view-toggle" id="view-toggle" type="button" hidden>VIEW ORIGINAL</button>
         </label>
