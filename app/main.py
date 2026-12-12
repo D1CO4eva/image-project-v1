@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps, UnidentifiedImageError
 
@@ -30,7 +30,8 @@ UPSCALE_BIN = Path(os.getenv("REALESRGAN_BIN", "/opt/realesrgan/realesrgan-ncnn-
 MODEL_DIR = Path(os.getenv("REALESRGAN_MODELS", str(ROOT / "models")))
 MAX_UPLOAD_BYTES = 24 * 1024 * 1024
 MAX_PIXELS = 12_000_000
-MAX_UPSCALE_OUTPUT_PIXELS = 48_000_000
+MAX_UPSCALE_OUTPUT_PIXELS = 96_000_000
+UPSCALE_SCALES = (2, 3, 4, 6, 8, 10, 12, 16, 20)
 GPU_MODELS = {
     "realesr-general-x4v3": ("fast", "realesr-general-x4v3.pth"),
     "realesrgan-x4plus": ("high-detail", "RealESRGAN_x4plus.pth"),
@@ -86,8 +87,11 @@ AI_REQUEST_WINDOW_SECONDS = 3600
 def home() -> str:
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     origin = GPU_ORIGIN if FORWARD_UPSCALE and not USE_GPU else ""
-    return html.replace("GPU_ORIGIN_PLACEHOLDER", origin).replace(
-        "FAST_GENERAL_PLACEHOLDER", "yes" if USE_GPU or FORWARD_UPSCALE else "no"
+    return (
+        html.replace("GPU_ORIGIN_PLACEHOLDER", origin)
+        .replace("FAST_GENERAL_PLACEHOLDER", "yes" if USE_GPU or FORWARD_UPSCALE else "no")
+        .replace("UPSCALE_SCALES_PLACEHOLDER", ",".join(map(str, UPSCALE_SCALES)))
+        .replace("UPSCALE_PIXEL_LIMIT_PLACEHOLDER", str(MAX_UPSCALE_OUTPUT_PIXELS))
     )
 
 
@@ -121,11 +125,13 @@ def _encoded(image: Image.Image, fmt: str = "PNG", quality: int = 92) -> bytes:
 
 def _attachment(payload: bytes, name: str, content_type: str = "image/png") -> Response:
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._") or "edited-image"
-    return Response(
-        payload,
-        media_type=content_type,
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}"', "Cache-Control": "no-store"},
-    )
+    headers = {"Content-Disposition": f'attachment; filename="{safe_name}"', "Cache-Control": "no-store"}
+    # Cloud Run caps HTTP/1 responses at 32 MiB unless they are streamed.
+    if len(payload) > 32 * 1024 * 1024:
+        chunk_size = 256 * 1024
+        chunks = (payload[start:start + chunk_size] for start in range(0, len(payload), chunk_size))
+        return StreamingResponse(chunks, media_type=content_type, headers=headers)
+    return Response(payload, media_type=content_type, headers=headers)
 
 
 def _deepseek_plan(image: Image.Image, instruction: str) -> dict:
@@ -243,13 +249,14 @@ def _local_upscale(image: Image.Image, model: str, scale: int) -> bytes:
         source = Path(folder) / "source.png"
         target = Path(folder) / "upscaled.png"
         image.save(source, format="PNG")
+        engine_env = os.environ.copy()
+        if os.name != "nt":
+            engine_env.setdefault("VK_ICD_FILENAMES", "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")
         try:
             result = subprocess.run(
                 [str(UPSCALE_BIN), "-i", str(source), "-o", str(target), "-m", str(MODEL_DIR),
                  "-n", model, "-s", str(scale), "-t", "256"],
-                capture_output=True, text=True, timeout=540, check=False,
-                env={**os.environ, "VK_ICD_FILENAMES": os.getenv(
-                    "VK_ICD_FILENAMES", "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")},
+                capture_output=True, text=True, timeout=540, check=False, env=engine_env,
             )
         except subprocess.TimeoutExpired as exc:
             raise HTTPException(504, "Upscaling took too long. Try a smaller source image.") from exc
@@ -257,6 +264,22 @@ def _local_upscale(image: Image.Image, model: str, scale: int) -> bytes:
             detail = (result.stderr or result.stdout or "No diagnostic was returned.")[-1200:]
             raise HTTPException(503, f"The upscaling engine could not process this image: {detail}")
         return target.read_bytes()
+
+
+def _encode_upscale(
+    image: Image.Image, source_size: tuple[int, int], scale: int, timings: dict
+) -> bytes:
+    if scale > 4:
+        resize_started = monotonic()
+        width, height = source_size
+        image = image.resize((width * scale, height * scale), Image.Resampling.LANCZOS)
+        timings["final_resize_ms"] = round((monotonic() - resize_started) * 1000, 2)
+
+    encode_started = monotonic()
+    stream = io.BytesIO()
+    image.save(stream, format="PNG", compress_level=1)
+    timings["encode_ms"] = round((monotonic() - encode_started) * 1000, 2)
+    return stream.getvalue()
 
 
 @app.post("/api/process")
@@ -303,33 +326,42 @@ def process_image(
     stem = Path(file.filename or "image").stem[:80]
 
     if operation == "upscale":
-        if model not in GPU_MODELS or scale not in (2, 3, 4):
+        if model not in GPU_MODELS or scale not in UPSCALE_SCALES:
             raise HTTPException(400, "Choose a supported model and scale.")
         output_pixels = image.width * image.height * scale * scale
         if output_pixels > MAX_UPSCALE_OUTPUT_PIXELS:
-            max_scale = int((MAX_UPSCALE_OUTPUT_PIXELS / (image.width * image.height)) ** 0.5)
+            max_scale = max(
+                available for available in UPSCALE_SCALES
+                if image.width * image.height * available ** 2 <= MAX_UPSCALE_OUTPUT_PIXELS
+            )
             raise HTTPException(
                 413,
-                f"At {scale}× this image would exceed the 48 megapixel output limit. "
+                f"At {scale}× this image would exceed the {MAX_UPSCALE_OUTPUT_PIXELS // 1_000_000} MP output limit. "
                 f"Choose {max_scale}× or lower, or use a smaller image.",
             )
         if not USE_GPU:
             if model == "realesr-general-x4v3":
                 raise HTTPException(503, "Fast general requires a CUDA deployment.")
-            return _attachment(_local_upscale(image, model, scale), f"{stem}_{scale}x.png")
+            payload = _local_upscale(image, model, min(scale, 4))
+            if scale > 4:
+                with Image.open(io.BytesIO(payload)) as restored:
+                    payload = _encode_upscale(restored, image.size, scale, {})
+            return _attachment(payload, f"{stem}_{scale}x.png")
 
         from app.torch_upscale import upscale
 
         kind, weights = GPU_MODELS[model]
         timings = {}
         try:
-            payload = upscale(image, scale, MODEL_DIR / weights, kind=kind, timings=timings)
+            restored = upscale(image, min(scale, 4), MODEL_DIR / weights, kind=kind, timings=timings)
+            payload = _encode_upscale(restored, image.size, scale, timings)
         except Exception as exc:
             logging.exception("CUDA upscale failed for %s", kind)
             raise HTTPException(503, "Upscaling failed. Please retry.") from exc
         duration = round((monotonic() - started) * 1000, 2)
         print(json.dumps({
             "event": "upscale_timing", "engine": "cuda", "model": model, "scale": scale,
+            "restoration_scale": min(scale, 4),
             "width": image.width, "height": image.height, "output_bytes": len(payload),
             "handler_total_ms": duration, **timings,
         }), flush=True)
@@ -338,6 +370,8 @@ def process_image(
             f"handler;dur={duration}, inference;dur={timings['inference_and_copy_ms']}, "
             f"png;dur={timings['encode_ms']}"
         )
+        if "final_resize_ms" in timings:
+            response.headers["Server-Timing"] += f", resize;dur={timings['final_resize_ms']}"
         return response
 
     if operation in {"remove-background", "magic-select"}:

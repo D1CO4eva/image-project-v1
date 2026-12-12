@@ -54,6 +54,17 @@ try:
     assert Image.open(io.BytesIO(upscaled.content)).size == (128, 128)
     print("Real-ESRGAN upscaling passed")
 
+    for scale in (8, 10, 20):
+        enlarged = process(payload, operation="upscale", model="realesr-animevideov3", scale=str(scale))
+        enlarged.raise_for_status()
+        assert Image.open(io.BytesIO(enlarged.content)).size == (32 * scale, 32 * scale)
+
+    larger_source = io.BytesIO()
+    Image.new("RGB", (512, 512)).save(larger_source, format="PNG")
+    oversized = process(larger_source.getvalue(), operation="upscale", scale="20")
+    assert oversized.status_code == 413
+    print("Large upscale dimensions and output limit passed")
+
     from_background_remover = process(payload, operation="remove-background")
     from_background_remover.raise_for_status()
     assert Image.open(io.BytesIO(from_background_remover.content)).mode == "RGBA"
