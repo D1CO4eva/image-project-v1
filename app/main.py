@@ -227,6 +227,10 @@ def process_image(
     threshold: int = Form(128),
     laser_method: str = Form("threshold"),
     invert: bool = Form(False),
+    laser_brightness: float = Form(1.0),
+    laser_contrast: float = Form(1.0),
+    laser_gamma: float = Form(1.0),
+    laser_transparent: str = Form("white"),
 ) -> Response:
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
@@ -340,15 +344,24 @@ def process_image(
         return _attachment(_encoded(image), f"{stem}_edited.png")
 
     if operation == "laser":
-        if not 0 <= threshold <= 255 or laser_method not in ("threshold", "dither"):
-            raise HTTPException(400, "Choose a threshold from 0 to 255 or Floyd–Steinberg dithering.")
-        gray = ImageOps.grayscale(image)
+        if (not 0 <= threshold <= 255 or laser_method not in ("threshold", "dither")
+                or not 0.5 <= laser_brightness <= 1.5 or not 0.5 <= laser_contrast <= 1.8
+                or not 0.5 <= laser_gamma <= 2.0 or laser_transparent not in ("white", "black")):
+            raise HTTPException(400, "Choose valid laser tone, transparency, and method settings.")
+        rgba = image.convert("RGBA")
+        background = Image.new("RGBA", rgba.size, (255, 255, 255, 255) if laser_transparent == "white" else (0, 0, 0, 255))
+        background.alpha_composite(rgba)
+        gray = ImageOps.grayscale(background)
+        gray = gray.point(lambda value: max(0, min(255, round((value * laser_brightness - 128) * laser_contrast + 128))))
+        gamma_lut = [round(255 * (value / 255) ** laser_gamma) for value in range(256)]
+        gray = gray.point(gamma_lut)
         if laser_method == "dither":
             result = gray.convert("1", dither=Image.Dither.FLOYDSTEINBERG).convert("L")
         else:
             result = gray.point(lambda value: 255 if value >= threshold else 0, mode="1").convert("L")
         if invert:
             result = ImageOps.invert(result)
+        result = result.convert("1")
         return _attachment(_encoded(result), f"{stem}_laser.png")
 
     raise HTTPException(400, "Choose a supported image operation.")
