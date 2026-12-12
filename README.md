@@ -1,11 +1,11 @@
 # EtchLab
 
-EtchLab is a browser-based image workbench for preparing artwork for laser workflows. It includes Real-ESRGAN upscaling, U²-Net-P background removal, image tiling, manual adjustments, DeepSeek-guided edits, and black-and-white laser preparation. Processing runs in the app container; source uploads and results use temporary memory or disk and are not persisted after the request.
+EtchLab is a browser-based image workbench for preparing artwork for laser workflows. It includes Real-ESRGAN upscaling, U²-Net background removal with SAM-guided Magic Select, image tiling, manual adjustments, DeepSeek-guided edits, and black-and-white laser preparation. Processing runs in the app container; source uploads and results use temporary memory or disk and are not persisted after the request.
 
 ## Tools
 
 - **Upscale:** Real-ESRGAN general, anime, and animation models at 2×, 3×, or 4×.
-- **Cut out:** U²-Net-P foreground extraction with a transparent PNG export.
+- **Cut out:** Full U²-Net foreground extraction with color decontamination and optional alpha matting for hair and soft edges. Guided Magic Select uses SAM point prompts: add Keep points to multiple subjects and Exclude points to correct the selection. Magic Select allows up to 32 points and 12 requests per hour per running instance; its model downloads on first use.
 - **Tile:** Even grid splitting with individually numbered PNGs in a ZIP archive.
 - **Edit:** Live local preview with centered crop ratios, fine pixel crop controls, rotation, resizing, brightness, contrast, saturation, and monochrome. Built-in looks, undo/redo, reset, and original comparison keep changes reversible until PNG export.
 - **AI edit:** DeepSeek analyzes a reduced image preview and a natural-language request, then the app applies validated brightness, contrast, color, sharpness, and grayscale adjustments to the full-size source. DeepSeek receives the preview and request. It returns an edit plan, not image pixels; object removal and higher-resolution generation are not supported by this feature. AI requests are limited to five per hour per running instance (up to ten per hour across the service's two-instance cap).

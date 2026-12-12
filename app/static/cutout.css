@@ -1,0 +1,9 @@
+#magic-canvas{display:block;position:absolute;inset:0;margin:auto;max-width:100%;max-height:400px;z-index:2;touch-action:none;cursor:crosshair;outline:none}
+#magic-canvas[hidden]{display:none}
+.magic-modes,.magic-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.magic-mode,.magic-actions button{min-height:36px;padding:8px 10px;border:1px solid #414a43;background:#171b19;color:#c4cbc5;font:11px var(--sans);cursor:pointer}
+.magic-mode.active{border-color:var(--lime);color:var(--lime);background:#c4ee5c12}
+.magic-actions button:disabled,.magic-run:disabled{opacity:.5;cursor:not-allowed}
+.magic-run{width:100%;margin-top:8px}
+.magic-mode:focus-visible,.magic-actions button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.readout{font:11px var(--mono);color:var(--lime)}
