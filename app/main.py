@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
 from time import monotonic
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -23,6 +24,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps, UnidentifiedImageError
+
+from app.restoration import prepare_pixelation_repair
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -66,7 +69,7 @@ app.add_middleware(
     ],
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
-    expose_headers=["Content-Disposition", "Server-Timing"],
+    expose_headers=["Content-Disposition", "Server-Timing", "X-EtchLab-Restoration"],
 )
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 _rembg_session = None
@@ -267,12 +270,18 @@ def _local_upscale(image: Image.Image, model: str, scale: int) -> bytes:
 
 
 def _encode_upscale(
-    image: Image.Image, source_size: tuple[int, int], scale: int, timings: dict
+    image: Image.Image,
+    size: tuple[int, int],
+    timings: dict,
+    crop: tuple[float, float, float, float] | None = None,
 ) -> bytes:
-    if scale > 4:
+    if crop is not None or image.size != size:
         resize_started = monotonic()
-        width, height = source_size
-        image = image.resize((width * scale, height * scale), Image.Resampling.LANCZOS)
+        box = None
+        if crop is not None:
+            left, top, right, bottom = crop
+            box = (left * image.width, top * image.height, right * image.width, bottom * image.height)
+        image = image.resize(size, Image.Resampling.LANCZOS, box=box)
         timings["final_resize_ms"] = round((monotonic() - resize_started) * 1000, 2)
 
     encode_started = monotonic()
@@ -288,6 +297,7 @@ def process_image(
     operation: str = Form(...),
     model: str = Form(DEFAULT_MODEL),
     scale: int = Form(4),
+    restoration: Literal["standard", "pixelation"] = Form("standard"),
     rows: int = Form(2),
     columns: int = Form(2),
     tile_overlap: int = Form(0),
@@ -339,33 +349,52 @@ def process_image(
                 f"At {scale}× this image would exceed the {MAX_UPSCALE_OUTPUT_PIXELS // 1_000_000} MP output limit. "
                 f"Choose {max_scale}× or lower, or use a smaller image.",
             )
+        timings: dict = {}
+        repair = None
+        if restoration == "pixelation":
+            repair_started = monotonic()
+            repair = prepare_pixelation_repair(image)
+            timings["repair_prepare_ms"] = round((monotonic() - repair_started) * 1000, 2)
+        inference_input = repair.image if repair else image
+        inference_scale = 4 if repair else min(scale, 4)
+        crop = repair.crop if repair else None
+        output_size = (image.width * scale, image.height * scale)
+        name = f"{stem}_{scale}x.png"
+        repair_status = "applied" if repair else "no-grid"
+
         if not USE_GPU:
             if model == "realesr-general-x4v3":
                 raise HTTPException(503, "Fast general requires a CUDA deployment.")
-            payload = _local_upscale(image, model, min(scale, 4))
-            if scale > 4:
+            payload = _local_upscale(inference_input, model, inference_scale)
+            if repair or scale > 4:
                 with Image.open(io.BytesIO(payload)) as restored:
-                    payload = _encode_upscale(restored, image.size, scale, {})
-            return _attachment(payload, f"{stem}_{scale}x.png")
+                    payload = _encode_upscale(restored, output_size, timings, crop)
+            response = _attachment(payload, name)
+            if restoration == "pixelation":
+                response.headers["X-EtchLab-Restoration"] = repair_status
+            return response
 
         from app.torch_upscale import upscale
 
         kind, weights = GPU_MODELS[model]
-        timings = {}
         try:
-            restored = upscale(image, min(scale, 4), MODEL_DIR / weights, kind=kind, timings=timings)
-            payload = _encode_upscale(restored, image.size, scale, timings)
+            restored = upscale(inference_input, inference_scale, MODEL_DIR / weights, kind=kind, timings=timings)
+            payload = _encode_upscale(restored, output_size, timings, crop)
         except Exception as exc:
             logging.exception("CUDA upscale failed for %s", kind)
             raise HTTPException(503, "Upscaling failed. Please retry.") from exc
         duration = round((monotonic() - started) * 1000, 2)
         print(json.dumps({
             "event": "upscale_timing", "engine": "cuda", "model": model, "scale": scale,
-            "restoration_scale": min(scale, 4),
+            "restoration_scale": inference_scale, "restoration": restoration,
+            "pixel_grid_repaired": repair is not None,
+            "inference_width": inference_input.width, "inference_height": inference_input.height,
             "width": image.width, "height": image.height, "output_bytes": len(payload),
             "handler_total_ms": duration, **timings,
         }), flush=True)
-        response = _attachment(payload, f"{stem}_{scale}x.png")
+        response = _attachment(payload, name)
+        if restoration == "pixelation":
+            response.headers["X-EtchLab-Restoration"] = repair_status
         response.headers["Server-Timing"] = (
             f"handler;dur={duration}, inference;dur={timings['inference_and_copy_ms']}, "
             f"png;dur={timings['encode_ms']}"

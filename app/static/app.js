@@ -6,6 +6,8 @@ const configs={
   upscale: {
     title: "AI UPSCALE",
     fields: `<div class="field"><label for="model">MODEL</label><select id="model">${document.body.dataset.fastGeneral==="yes"?'<option value="realesr-general-x4v3">Real-ESRGAN · Fast General</option>':""}<option value="realesrgan-x4plus">Real-ESRGAN · General</option><option value="realesrgan-x4plus-anime">Real-ESRGAN · Anime</option><option value="realesr-animevideov3">Real-ESRGAN · Animation</option></select></div>
+      <label class="check"><input id="repair-pixelation" type="checkbox" aria-describedby="repair-hint"> Repair pixelation</label>
+      <p class="settings-hint" id="repair-hint">For photos with visible square blocks. Rebuilds smoother edges. Fine details may still be missing.</p>
       <div class="field">
         <label for="scale">OUTPUT SCALE</label>
         <select id="scale" aria-describedby="upscale-size upscale-method">${upscaleScaleOptions}</select>
@@ -189,6 +191,7 @@ button.addEventListener("click",async()=>{
   if(active==="ai-edit"){form.append("instruction",val("ai-instruction"));if(!val("ai-instruction").trim()){setStatus("Describe the change you want first.","error");return}}
   const values={model:val("model","realesrgan-x4plus"),scale:val("scale","4"),rows:val("rows","2"),columns:val("columns","2"),tile_overlap:val("tile-overlap","0"),rotation:val("rotation","0"),width:val("width","0")||"0",height:val("height","0")||"0",brightness:String(Number(val("brightness","100"))/100),contrast:String(Number(val("contrast","100"))/100),saturation:String(Number(val("saturation","100"))/100),grayscale:String(checked("grayscale")),crop_x:val("crop-x","0"),crop_y:val("crop-y","0"),crop_width:val("crop-w","0"),crop_height:val("crop-h","0"),threshold:val("threshold","128"),laser_method:val("laser-method","threshold"),invert:String(checked("invert")),laser_brightness:String(Number(val("laser-brightness","100"))/100),laser_contrast:String(Number(val("laser-contrast","100"))/100),laser_gamma:String(Number(val("laser-gamma","100"))/100),laser_transparent:val("laser-transparent","white"),alpha_matting:String(checked("alpha-matting"))};
   for(const [key,value]of Object.entries(values))form.append(key,value);
+  if (active === "upscale" && checked("repair-pixelation")) form.append("restoration", "pixelation");
   button.disabled=true;button.classList.add("busy");button.innerHTML='<span class="button-spinner" aria-hidden="true"></span> PROCESSING';
   const stopProgress=startProgress(started);
   try{
@@ -199,11 +202,14 @@ button.addEventListener("click",async()=>{
     progressMessage.textContent="Preparing your download…";progressIndicator.setAttribute("aria-valuetext","Preparing your download");
     const summary=response.headers.get("X-EtchLab-AI-Summary"),blob=await response.blob(),disposition=response.headers.get("content-disposition")||"",match=disposition.match(/filename="?([^";]+)"?/i),name=match?.[1]||"etchlab-export";
     const elapsed = ((performance.now() - started) / 1000).toFixed(2);
+    const repair = response.headers.get("X-EtchLab-Restoration");
+    const upscaleStatus = `PNG ready in ${elapsed} s · ${values.scale}×` +
+      (repair === "applied" ? " · Pixelation repaired" : repair === "no-grid" ? " · No regular pixel grid found" : "");
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     if(blob.type.startsWith("image/")){
       if(resultURL)URL.revokeObjectURL(resultURL);resultURL=URL.createObjectURL(blob);showingResult=true;
       if(active==="laser"){laserResultSettings=laserSettingsKey(values);createLaserSettingsDownload(selectedFile,values);renderLaserPreview();setStatus(`Prepared ${laserImage.naturalWidth} × ${laserImage.naturalHeight} px 1-bit PNG · ${name}`,"good")}
-      else{laserResultSettings=null;preview.src=resultURL;preview.hidden=false;editPreview.hidden=true;laserCanvas.hidden=true;magicCanvas.hidden=true;editPreview.hidden=true;laserCanvas.hidden=true;document.querySelector("#view-toggle").hidden=false;document.querySelector("#view-toggle").textContent="VIEW ORIGINAL";setStatus(active==="upscale"?`PNG ready in ${elapsed} s · ${values.scale}×`:summary?`AI applied: ${decodeURIComponent(summary)}`:`Result preview · ${name}`,"good")}
+      else{laserResultSettings=null;preview.src=resultURL;preview.hidden=false;editPreview.hidden=true;laserCanvas.hidden=true;magicCanvas.hidden=true;editPreview.hidden=true;laserCanvas.hidden=true;document.querySelector("#view-toggle").hidden=false;document.querySelector("#view-toggle").textContent="VIEW ORIGINAL";setStatus(active==="upscale"?upscaleStatus:summary?`AI applied: ${decodeURIComponent(summary)}`:`Result preview · ${name}`,"good")}
     }else{if(resultURL)URL.revokeObjectURL(resultURL);resultURL=null;showingResult=false;preview.src=sourceURL;preview.hidden=false;editPreview.hidden=true;laserCanvas.hidden=true;document.querySelector("#view-toggle").hidden=true;setStatus(`Download ready · ${name}`,"good")}
   }catch(error){setStatus(error.message,"error")}
   finally{stopProgress();button.disabled=false;button.classList.remove("busy");button.innerHTML=active==='laser'?'PREPARE LASER PNG <span>↗</span>':active==='edit'?'EXPORT EDIT <span>↗</span>':'RUN OPERATION <span>↗</span>'}
