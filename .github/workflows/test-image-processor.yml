@@ -72,7 +72,8 @@ jobs:
             -v "${{ github.workspace }}/tests:/app/tests:ro" \
             -e BROWSER_TEST_HOST=0.0.0.0 -e OMP_NUM_THREADS=2 \
             image-processor:test -m tests.browser_server
-          curl --fail --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:8766/healthz
+          curl --fail --silent --show-error --max-time 5 \
+            --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:8766/healthz
       - name: Run the selected Chromium suite
         env:
           TEST_BASE_URL: http://127.0.0.1:8766
