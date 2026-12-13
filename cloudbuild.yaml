@@ -41,18 +41,18 @@ steps:
     args: [push, '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_SERVICE}:gpu-$BUILD_ID']
   - id: deploy-inference
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
-    entrypoint: python3
+    entrypoint: sh
     args:
-      - scripts/deploy_cloud_run_region.py
+      - scripts/deploy_cloud_run_region.sh
       - --project=$PROJECT_ID
       - --region=us-east4
       - --service=${_SERVICE}
       - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_SERVICE}:gpu-$BUILD_ID
   - id: deploy-workbench
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
-    entrypoint: python3
+    entrypoint: sh
     args:
-      - scripts/deploy_cloud_run_region.py
+      - scripts/deploy_cloud_run_region.sh
       - --project=$PROJECT_ID
       - --region=${_REGION}
       - --service=${_SERVICE}

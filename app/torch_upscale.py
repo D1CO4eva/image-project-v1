@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import os
 from pathlib import Path
 from threading import Lock
@@ -121,8 +120,8 @@ def upscale(
     weights_path: Path,
     kind: str = "high-detail",
     timings: dict[str, float | bool] | None = None,
-) -> bytes:
-    """Run Real-ESRGAN on CUDA in overlapped tiles and return a PNG payload."""
+) -> Image.Image:
+    """Run Real-ESRGAN on CUDA in overlapped tiles and return the restored image."""
     model_was_loaded = kind in _models
     started = perf_counter()
     model = _load_model(kind, weights_path)
@@ -182,14 +181,7 @@ def upscale(
         timings["gpu_model_ms"] = round(gpu_started.elapsed_time(gpu_finished), 2)
         timings["tile_resize_ms"] = round(resize_ms, 2)
 
-    enhanced = Image.fromarray(output)
-    del source, output
-    encode_started = perf_counter()
-    stream = io.BytesIO()
-    enhanced.save(stream, format="PNG", compress_level=1)
-    if timings is not None:
-        timings["encode_ms"] = round((perf_counter() - encode_started) * 1000, 2)
-    return stream.getvalue()
+    return Image.fromarray(output)
 
 
 def warm_up(models: dict[str, tuple[str, str]], directory: Path) -> None:

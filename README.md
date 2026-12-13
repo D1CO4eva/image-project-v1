@@ -4,14 +4,14 @@ EtchLab is a browser-based image workbench for preparing artwork for laser workf
 
 ## Tools
 
-- **Upscale:** Real-ESRGAN Fast General (x4v3), General (x4plus), Anime (Anime6B), and Animation (animevideov3) models at 2×, 3×, or 4×.
+- **Upscale:** Real-ESRGAN Fast General (x4v3), General (x4plus), Anime (Anime6B), and Animation (animevideov3) models. Export at 2×, 3×, 4×, 6×, 8×, 10×, 12×, 16×, or 20×. Exports above 4× use one 4× AI restoration pass followed by Lanczos resizing.
 - **Cut out:** Full U²-Net foreground extraction with color decontamination and optional alpha matting for hair and soft edges. Guided Magic Select uses SAM point prompts: add Keep points to multiple subjects and Exclude points to correct the selection. Magic Select allows up to 32 points and 12 requests per hour per running instance; its model downloads on first use.
 - **Tile:** Even grid splitting with individually numbered PNGs in a ZIP archive.
 - **Edit:** Live local preview with centered crop ratios, fine pixel crop controls, rotation, resizing, brightness, contrast, saturation, and monochrome. Built-in looks, undo/redo, reset, and original comparison keep changes reversible until PNG export.
 - **AI edit:** DeepSeek analyzes a reduced image preview and a natural-language request, then the app applies validated brightness, contrast, color, sharpness, and grayscale adjustments to the full-size source. DeepSeek receives the preview and request. It returns an edit plan, not image pixels; object removal and higher-resolution generation are not supported by this feature. AI requests are limited to five per hour per running instance (up to ten per hour across the service's two-instance cap).
 - **Laser prep:** Live source/prepared comparison with brightness, contrast, gamma, transparency-background, threshold, Floyd–Steinberg, and inversion controls. Exports a 1-bit PNG at the original pixel dimensions plus a settings summary; laser power, speed, and material settings remain in the user's laser software.
 
-The app accepts PNG, JPEG, WebP, BMP, and TIFF files up to 24 MB and 12 megapixels. AI upscaling is limited to 48 megapixels of output; the browser selects the largest scale that fits that limit for each uploaded image. Threshold, dither, and background-removal output should be previewed in the user's laser software before production.
+The app accepts PNG, JPEG, WebP, BMP, and TIFF files up to 24 MB and 12 megapixels. Upscaling allows up to 96 megapixels of output. The browser previews the export dimensions and disables sizes that exceed that limit. Larger PNGs take additional time to resize, encode, and transfer. Threshold, dither, and background-removal output should be previewed in the user's laser software before production.
 
 ## Run locally with Docker
 
