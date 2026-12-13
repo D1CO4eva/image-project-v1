@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps, UnidentifiedImageError
 
-from app.restoration import prepare_pixelation_repair
+from app.restoration import prepare_pixelation_repair, refine_photo_detail
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -41,6 +41,7 @@ GPU_MODELS = {
     "realesrgan-x4plus-anime": ("anime", "RealESRGAN_x4plus_anime_6B.pth"),
     "realesr-animevideov3": ("animation", "realesr-animevideov3.pth"),
 }
+PHOTO_MODELS = {"realesr-general-x4v3", "realesrgan-x4plus"}
 USE_GPU = os.getenv("UPSCALE_GPU") == "1"
 GPU_ORIGIN = "https://image-project-v1-i2cd7plpoq-uk.a.run.app"
 FORWARD_UPSCALE = os.getenv("UPSCALE_FORWARD") == "1"
@@ -274,7 +275,12 @@ def _encode_upscale(
     size: tuple[int, int],
     timings: dict,
     crop: tuple[float, float, float, float] | None = None,
+    detail_grid: Image.Image | None = None,
 ) -> bytes:
+    if detail_grid is not None:
+        detail_started = monotonic()
+        image = refine_photo_detail(detail_grid, image)
+        timings["photo_detail_ms"] = round((monotonic() - detail_started) * 1000, 2)
     if crop is not None or image.size != size:
         resize_started = monotonic()
         box = None
@@ -297,7 +303,7 @@ def process_image(
     operation: str = Form(...),
     model: str = Form(DEFAULT_MODEL),
     scale: int = Form(4),
-    restoration: Literal["standard", "pixelation"] = Form("standard"),
+    restoration: Literal["standard", "pixelation", "photo-detail"] = Form("standard"),
     rows: int = Form(2),
     columns: int = Form(2),
     tile_overlap: int = Form(0),
@@ -338,6 +344,8 @@ def process_image(
     if operation == "upscale":
         if model not in GPU_MODELS or scale not in UPSCALE_SCALES:
             raise HTTPException(400, "Choose a supported model and scale.")
+        if restoration == "photo-detail" and model not in PHOTO_MODELS:
+            raise HTTPException(400, "Photo detail requires a General model.")
         output_pixels = image.width * image.height * scale * scale
         if output_pixels > MAX_UPSCALE_OUTPUT_PIXELS:
             max_scale = max(
@@ -351,7 +359,7 @@ def process_image(
             )
         timings: dict = {}
         repair = None
-        if restoration == "pixelation":
+        if restoration != "standard":
             repair_started = monotonic()
             repair = prepare_pixelation_repair(image)
             timings["repair_prepare_ms"] = round((monotonic() - repair_started) * 1000, 2)
@@ -360,40 +368,48 @@ def process_image(
         crop = repair.crop if repair else None
         output_size = (image.width * scale, image.height * scale)
         name = f"{stem}_{scale}x.png"
-        repair_status = "applied" if repair else "no-grid"
+        repair_status = "no-grid"
+        detail_grid = None
+        inference_model = model
+        if repair is not None:
+            repair_status = "applied"
+            if restoration == "photo-detail":
+                inference_model = "realesrgan-x4plus"
+                detail_grid = repair.image
+                repair_status = "photo-detail"
 
         if not USE_GPU:
-            if model == "realesr-general-x4v3":
+            if inference_model == "realesr-general-x4v3":
                 raise HTTPException(503, "Fast general requires a CUDA deployment.")
-            payload = _local_upscale(inference_input, model, inference_scale)
+            payload = _local_upscale(inference_input, inference_model, inference_scale)
             if repair or scale > 4:
                 with Image.open(io.BytesIO(payload)) as restored:
-                    payload = _encode_upscale(restored, output_size, timings, crop)
+                    payload = _encode_upscale(restored, output_size, timings, crop, detail_grid)
             response = _attachment(payload, name)
-            if restoration == "pixelation":
+            if restoration != "standard":
                 response.headers["X-EtchLab-Restoration"] = repair_status
             return response
 
         from app.torch_upscale import upscale
 
-        kind, weights = GPU_MODELS[model]
+        kind, weights = GPU_MODELS[inference_model]
         try:
             restored = upscale(inference_input, inference_scale, MODEL_DIR / weights, kind=kind, timings=timings)
-            payload = _encode_upscale(restored, output_size, timings, crop)
+            payload = _encode_upscale(restored, output_size, timings, crop, detail_grid)
         except Exception as exc:
             logging.exception("CUDA upscale failed for %s", kind)
             raise HTTPException(503, "Upscaling failed. Please retry.") from exc
         duration = round((monotonic() - started) * 1000, 2)
         print(json.dumps({
             "event": "upscale_timing", "engine": "cuda", "model": model, "scale": scale,
-            "restoration_scale": inference_scale, "restoration": restoration,
+            "inference_model": inference_model, "restoration_scale": inference_scale, "restoration": restoration,
             "pixel_grid_repaired": repair is not None,
             "inference_width": inference_input.width, "inference_height": inference_input.height,
             "width": image.width, "height": image.height, "output_bytes": len(payload),
             "handler_total_ms": duration, **timings,
         }), flush=True)
         response = _attachment(payload, name)
-        if restoration == "pixelation":
+        if restoration != "standard":
             response.headers["X-EtchLab-Restoration"] = repair_status
         response.headers["Server-Timing"] = (
             f"handler;dur={duration}, inference;dur={timings['inference_and_copy_ms']}, "

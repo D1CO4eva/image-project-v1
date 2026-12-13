@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import ceil
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 @dataclass(frozen=True)
@@ -12,6 +12,31 @@ class PixelationRepair:
     image: Image.Image
     # Crop of the original image in normalized coordinates of the recovered grid.
     crop: tuple[float, float, float, float]
+
+
+def refine_photo_detail(grid: Image.Image, restored: Image.Image) -> Image.Image:
+    """Preserve model contours and bring out subtle texture at native model resolution."""
+    # Taper the adjustments where the local contrast indicates a strong edge.
+    luma = restored.convert("L")
+    local_range = np.asarray(luma.filter(ImageFilter.MaxFilter(5)), dtype=np.float32)
+    local_range -= np.asarray(luma.filter(ImageFilter.MinFilter(5)))
+    tone_mask = np.clip((32 - local_range) / 20, 0, 1)
+    detail_mask = Image.fromarray(np.rint(np.clip((49 - local_range) / 32, 0, 1) * 255).astype(np.uint8))
+    detail_mask = np.asarray(detail_mask.filter(ImageFilter.GaussianBlur(1)), dtype=np.float32) / 255
+
+    # Use the reconstructed grid for tone, with the model supplying the texture.
+    reference = grid.resize(restored.size, Image.Resampling.BICUBIC)
+    blur = ImageFilter.GaussianBlur(2)
+    tone_correction = np.asarray(reference.filter(blur), dtype=np.float32)
+    tone_correction -= np.asarray(restored.filter(blur))
+    tone_correction *= 0.55 * tone_mask[:, :, None]
+    detail = np.asarray(luma.filter(ImageFilter.GaussianBlur(0.6)), dtype=np.float32)
+    detail -= np.asarray(luma.filter(blur))
+    detail = np.clip(1.2 * detail, -11, 11) * detail_mask
+    tone_correction += detail[:, :, None]
+    tone_correction += np.asarray(restored)
+    np.rint(tone_correction, out=tone_correction)
+    return Image.fromarray(np.clip(tone_correction, 0, 255, out=tone_correction).astype(np.uint8))
 
 
 def _grid_axis(edges: np.ndarray, origin: int) -> tuple[float, float] | None:

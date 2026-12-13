@@ -7,7 +7,15 @@ const configs={
     title: "AI UPSCALE",
     fields: `<div class="field"><label for="model">MODEL</label><select id="model">${document.body.dataset.fastGeneral==="yes"?'<option value="realesr-general-x4v3">Real-ESRGAN · Fast General</option>':""}<option value="realesrgan-x4plus">Real-ESRGAN · General</option><option value="realesrgan-x4plus-anime">Real-ESRGAN · Anime</option><option value="realesr-animevideov3">Real-ESRGAN · Animation</option></select></div>
       <label class="check"><input id="repair-pixelation" type="checkbox" aria-describedby="repair-hint"> Repair pixelation</label>
-      <p class="settings-hint" id="repair-hint">For photos with visible square blocks. Rebuilds smoother edges. Fine details may still be missing.</p>
+      <p class="settings-hint" id="repair-hint">Smooths a repeating grid of square blocks. Fine details may still be missing.</p>
+      <div class="field" id="photo-repair-field" hidden>
+        <label for="photo-repair-style">REPAIR STYLE</label>
+        <select id="photo-repair-style" aria-describedby="photo-repair-hint">
+          <option value="pixelation">Smooth edges</option>
+          <option value="photo-detail">Refine photo detail</option>
+        </select>
+        <p class="settings-hint" id="photo-repair-hint" hidden>Uses the full General model to bring out subtle texture around smooth edges.</p>
+      </div>
       <div class="field">
         <label for="scale">OUTPUT SCALE</label>
         <select id="scale" aria-describedby="upscale-size upscale-method">${upscaleScaleOptions}</select>
@@ -149,8 +157,16 @@ function updateUpscaleOptions() {
     : "";
   return scale !== requestedScale;
 }
+function syncPhotoRepair() {
+  const style = document.querySelector("#photo-repair-field");
+  const generalModel = ["realesr-general-x4v3", "realesrgan-x4plus"].includes(val("model"));
+  style.hidden = !checked("repair-pixelation") || !generalModel;
+  document.querySelector("#photo-repair-hint").hidden = val("photo-repair-style") !== "photo-detail";
+}
+
 settings.addEventListener("change", event => {
   if (event.target.id === "scale") updateUpscaleOptions();
+  if (["model", "repair-pixelation", "photo-repair-style"].includes(event.target.id)) syncPhotoRepair();
 });
 function loadFile(file){
   if(!file)return;if(!file.type.startsWith("image/")){setStatus("Choose a supported image file.","error");return}
@@ -191,7 +207,10 @@ button.addEventListener("click",async()=>{
   if(active==="ai-edit"){form.append("instruction",val("ai-instruction"));if(!val("ai-instruction").trim()){setStatus("Describe the change you want first.","error");return}}
   const values={model:val("model","realesrgan-x4plus"),scale:val("scale","4"),rows:val("rows","2"),columns:val("columns","2"),tile_overlap:val("tile-overlap","0"),rotation:val("rotation","0"),width:val("width","0")||"0",height:val("height","0")||"0",brightness:String(Number(val("brightness","100"))/100),contrast:String(Number(val("contrast","100"))/100),saturation:String(Number(val("saturation","100"))/100),grayscale:String(checked("grayscale")),crop_x:val("crop-x","0"),crop_y:val("crop-y","0"),crop_width:val("crop-w","0"),crop_height:val("crop-h","0"),threshold:val("threshold","128"),laser_method:val("laser-method","threshold"),invert:String(checked("invert")),laser_brightness:String(Number(val("laser-brightness","100"))/100),laser_contrast:String(Number(val("laser-contrast","100"))/100),laser_gamma:String(Number(val("laser-gamma","100"))/100),laser_transparent:val("laser-transparent","white"),alpha_matting:String(checked("alpha-matting"))};
   for(const [key,value]of Object.entries(values))form.append(key,value);
-  if (active === "upscale" && checked("repair-pixelation")) form.append("restoration", "pixelation");
+  if (active === "upscale" && checked("repair-pixelation")) {
+    const photoStyle = document.querySelector("#photo-repair-field");
+    form.append("restoration", photoStyle.hidden ? "pixelation" : val("photo-repair-style"));
+  }
   button.disabled=true;button.classList.add("busy");button.innerHTML='<span class="button-spinner" aria-hidden="true"></span> PROCESSING';
   const stopProgress=startProgress(started);
   try{
@@ -203,8 +222,12 @@ button.addEventListener("click",async()=>{
     const summary=response.headers.get("X-EtchLab-AI-Summary"),blob=await response.blob(),disposition=response.headers.get("content-disposition")||"",match=disposition.match(/filename="?([^";]+)"?/i),name=match?.[1]||"etchlab-export";
     const elapsed = ((performance.now() - started) / 1000).toFixed(2);
     const repair = response.headers.get("X-EtchLab-Restoration");
-    const upscaleStatus = `PNG ready in ${elapsed} s · ${values.scale}×` +
-      (repair === "applied" ? " · Pixelation repaired" : repair === "no-grid" ? " · No regular pixel grid found" : "");
+    const repairStatus = {
+      applied: " · Pixelation repaired",
+      "photo-detail": " · Photo detail applied",
+      "no-grid": " · No regular pixel grid found",
+    };
+    const upscaleStatus = `PNG ready in ${elapsed} s · ${values.scale}×` + (repairStatus[repair] ?? "");
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     if(blob.type.startsWith("image/")){
       if(resultURL)URL.revokeObjectURL(resultURL);resultURL=URL.createObjectURL(blob);showingResult=true;

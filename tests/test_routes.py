@@ -42,6 +42,8 @@ class RouteTests(unittest.TestCase):
         with patch.object(main, "_local_upscale") as engine:
             self.assertEqual(self.process("upscale", scale="5").status_code, 400)
             self.assertEqual(self.process("upscale", restoration="unknown").status_code, 422)
+            self.assertEqual(self.process("upscale", model="realesrgan-x4plus-anime",
+                                          restoration="photo-detail").status_code, 400)
             too_large = png(Image.new("RGB", (512, 512)))
             response = self.process("upscale", payload=too_large, scale="20")
             self.assertEqual(response.status_code, 413)
@@ -57,23 +59,32 @@ class RouteTests(unittest.TestCase):
             "app.torch_upscale": SimpleNamespace(upscale=Mock(side_effect=upscale))
         }):
             engine = sys.modules["app.torch_upscale"].upscale
-            response = self.process("upscale", payload=png(pixelate(self.source)), scale="8",
-                                    model="realesr-general-x4v3", restoration="pixelation")
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.headers["X-EtchLab-Restoration"], "applied")
-            self.assertEqual(Image.open(io.BytesIO(response.content)).size, (1920, 1536))
-            self.assertLess(engine.call_args.args[0].width, 50)
-            self.assertEqual(engine.call_args.args[1], 4)
-            self.assertIn("resize;dur=", response.headers["Server-Timing"])
+            mosaic = png(pixelate(self.source))
+            for style, status, kind in [("pixelation", "applied", "fast"),
+                                        ("photo-detail", "photo-detail", "high-detail")]:
+                with self.subTest(style=style):
+                    engine.reset_mock()
+                    response = self.process("upscale", payload=mosaic, scale="8",
+                                            model="realesr-general-x4v3", restoration=style)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.headers["X-EtchLab-Restoration"], status)
+                    self.assertEqual(Image.open(io.BytesIO(response.content)).size, (1920, 1536))
+                    engine.assert_called_once()
+                    self.assertLess(engine.call_args.args[0].width, 50)
+                    self.assertEqual(engine.call_args.args[1], 4)
+                    self.assertEqual(engine.call_args.kwargs["kind"], kind)
+                    self.assertIn("resize;dur=", response.headers["Server-Timing"])
 
     def test_opt_in_repair_leaves_non_mosaic_output_identical(self):
         with patch.object(main, "_local_upscale", side_effect=self.local_engine):
             fields = {"model": "realesrgan-x4plus", "scale": "2"}
             default = self.process("upscale", **fields)
-            opted_in = self.process("upscale", restoration="pixelation", **fields)
             self.assertEqual(default.status_code, 200)
-            self.assertEqual(opted_in.headers["X-EtchLab-Restoration"], "no-grid")
-            self.assertEqual(opted_in.content, default.content)
+            for style in ("pixelation", "photo-detail"):
+                with self.subTest(style=style):
+                    opted_in = self.process("upscale", restoration=style, **fields)
+                    self.assertEqual(opted_in.headers["X-EtchLab-Restoration"], "no-grid")
+                    self.assertEqual(opted_in.content, default.content)
 
     def test_tile_archive_contains_grid_tiles_and_manifest(self):
         response = self.process("split", rows="2", columns="3")
