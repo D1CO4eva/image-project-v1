@@ -6,3 +6,6 @@ __pycache__/
 *.dll
 *.zip
 README_windows.md
+node_modules/
+playwright-report/
+test-results/
