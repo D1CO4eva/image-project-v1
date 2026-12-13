@@ -104,8 +104,10 @@ test('photo detail runs the General model and preserves export dimensions', {tag
   await page.getByLabel('OUTPUT SCALE').selectOption('8');
   const smooth = await downloadedPNG(await downloadWith(page, /RUN OPERATION/));
   await style.selectOption('photo-detail');
+  // CI runs the full General model using software Vulkan.
   const response = page.waitForResponse(result =>
-    result.request().method() === 'POST' && result.url().endsWith('/api/process'));
+    result.request().method() === 'POST' && result.url().endsWith('/api/process'),
+  {timeout: 45_000});
   const photo = await downloadedPNG(await downloadWith(page, /RUN OPERATION/));
   expect((await response).headers()['x-etchlab-restoration']).toBe('photo-detail');
   await expect(page.locator('#status')).toContainText('Photo detail applied');
