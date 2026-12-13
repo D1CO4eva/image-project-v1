@@ -13,9 +13,9 @@ EtchLab is a browser-based image workbench for preparing artwork for laser workf
 
 The app accepts PNG, JPEG, WebP, BMP, and TIFF files up to 24 MB and 12 megapixels. Upscaling allows up to 96 megapixels of output. The browser previews the export dimensions and disables sizes that exceed that limit. Larger PNGs take additional time to resize, encode, and transfer. Threshold, dither, and background-removal output should be previewed in the user's laser software before production.
 
-Enable **Repair pixelation** in Upscale for a photo with a repeating grid of enlarged square pixels. The app samples the underlying grid, runs the selected restoration model at 4×, and renders the result at the selected export size. If it cannot detect a regular grid, it uses standard upscaling and reports that in the result. The mode can smooth block boundaries and reconstruct plausible edges. Fine texture lost from the source can remain soft.
+Enable **Repair pixelation** in Upscale for images with a repeating grid of enlarged square pixels. **Smooth edges** samples the underlying grid and runs the selected restoration model at 4×. With either General model selected, **Refine photo detail** runs the full General model on that grid, brings out local texture, and uses the grid’s tones to temper changes near soft areas. Both styles render a PNG at the selected export size. If detection finds no regular grid, the app uses standard upscaling and reports it. Fine texture lost from the source can remain soft.
 
-For API callers, send `restoration=pixelation` with `operation=upscale` to enable the same mode. The response header `X-EtchLab-Restoration` reports `applied` or `no-grid`. The default is `standard`.
+For API callers, use `restoration=pixelation` for **Smooth edges** or `restoration=photo-detail` for **Refine photo detail** with `operation=upscale`. The response header `X-EtchLab-Restoration` reports `applied`, `photo-detail`, or `no-grid`. The default is `standard`.
 
 ## Run locally with Docker
 

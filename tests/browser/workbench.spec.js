@@ -94,6 +94,29 @@ test('repair removes regular mosaic boundaries before exporting', {tag: '@restor
   expect(boundaryEnergy).toBeLessThan(localEnergy * 3 + 5);
 });
 
+test('photo detail runs the General model and preserves export dimensions', {tag: '@restoration'}, async ({page}) => {
+  await load(page, fixture({step: 6}));
+  await page.getByLabel('MODEL', {exact: true}).selectOption('realesrgan-x4plus');
+  const style = page.getByLabel('REPAIR STYLE');
+  await expect(style).toBeHidden();
+  await page.getByLabel('Repair pixelation').check();
+  await expect(style).toHaveValue('pixelation');
+  await page.getByLabel('OUTPUT SCALE').selectOption('8');
+  const smooth = await downloadedPNG(await downloadWith(page, /RUN OPERATION/));
+  await style.selectOption('photo-detail');
+  // CI runs the full General model using software Vulkan.
+  const response = page.waitForResponse(result =>
+    result.request().method() === 'POST' && result.url().endsWith('/api/process'),
+  {timeout: 45_000});
+  const photo = await downloadedPNG(await downloadWith(page, /RUN OPERATION/));
+  expect((await response).headers()['x-etchlab-restoration']).toBe('photo-detail');
+  await expect(page.locator('#status')).toContainText('Photo detail applied');
+  expect([photo.width, photo.height]).toEqual([1920, 1536]);
+  expect(photo.data.equals(smooth.data)).toBe(false);
+  await page.getByLabel('MODEL', {exact: true}).selectOption('realesr-animevideov3');
+  await expect(style).toBeHidden();
+});
+
 test('repair reports a clean input without a pixel grid', {tag: '@restoration'}, async ({page}) => {
   await load(page);
   await page.getByLabel('MODEL', {exact: true}).selectOption('realesr-animevideov3');
