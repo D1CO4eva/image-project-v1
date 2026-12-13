@@ -1,0 +1,12 @@
+{
+  "name": "image-processor-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:browser": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "pngjs": "7.0.0"
+  }
+}

@@ -13,6 +13,10 @@ EtchLab is a browser-based image workbench for preparing artwork for laser workf
 
 The app accepts PNG, JPEG, WebP, BMP, and TIFF files up to 24 MB and 12 megapixels. Upscaling allows up to 96 megapixels of output. The browser previews the export dimensions and disables sizes that exceed that limit. Larger PNGs take additional time to resize, encode, and transfer. Threshold, dither, and background-removal output should be previewed in the user's laser software before production.
 
+Enable **Repair pixelation** in Upscale for a photo with a repeating grid of enlarged square pixels. The app samples the underlying grid, runs the selected restoration model at 4×, and renders the result at the selected export size. If it cannot detect a regular grid, it uses standard upscaling and reports that in the result. The mode can smooth block boundaries and reconstruct plausible edges. Fine texture lost from the source can remain soft.
+
+For API callers, send `restoration=pixelation` with `operation=upscale` to enable the same mode. The response header `X-EtchLab-Restoration` reports `applied` or `no-grid`. The default is `standard`.
+
 ## Run locally with Docker
 
 The container uses the Linux Real-ESRGAN ncnn Vulkan build and Mesa's software Vulkan driver. This is for local development and build checks. Fast General requires the CUDA runtime.
@@ -41,3 +45,25 @@ In the integrated browser, upload a small JPEG and run all four models at 4×. T
 Cloud Logging entries with `jsonPayload.event="upscale_timing"` contain the selected model, image dimensions, output size, cache hit, inference, PNG encoding and handler time. Compare these with request latency and the browser time to locate startup, queueing or transfer delays. Avoid logging source files and names.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream software and model attributions.
+
+## Tests
+
+The **Test Image Processor** workflow runs backend checks and the Chromium suite on pull requests that change the app or tests. After the workflow is on the default branch, open **GitHub → Actions → Test Image Processor → Run workflow** and choose `all`, `backend`, `upscale`, `restoration`, `cutout`, `tile`, `edit`, `ai-edit`, or `laser`. The Chromium job publishes its report and failure traces.
+
+Run the backend checks locally from the repository root.
+
+```sh
+python -m pip install -r requirements.txt -r requirements-test.txt
+python -m unittest discover -s tests -v
+```
+
+On Windows, point `REALESRGAN_BIN` at the bundled Windows executable with `$env:REALESRGAN_BIN = (Resolve-Path ./realesrgan-ncnn-vulkan.exe).Path`. Run Chromium with the full suite or filter it by a tag.
+
+```sh
+npm ci
+npx playwright install chromium
+npm run test:browser
+npm run test:browser -- --grep @restoration
+```
+
+The Chromium setup starts an isolated local app. It runs real Real-ESRGAN and U²-Net, substitutes a SAM mask predictor, and provides a local DeepSeek response so it needs no provider keys. The Linux workflow uses the app's Docker image. GPU deployment still needs a separate live inference check.
